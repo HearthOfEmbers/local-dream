@@ -11,6 +11,7 @@ import io.github.xororz.localdream.data.DitEngine
 import io.github.xororz.localdream.data.DitResolution
 import io.github.xororz.localdream.data.Model
 import io.github.xororz.localdream.data.ModelStorage
+import io.github.xororz.localdream.utils.LogCapture
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -61,6 +62,12 @@ class BackendService : Service() {
         private const val TAG = "BackendService"
         private const val EXECUTABLE_NAME = "libstable_diffusion_core.so"
         const val RUNTIME_DIR = "runtime_libs"
+
+        // app_prefs key: start NPU backends with --long_prompt (prompts up to
+        // 231 tokens on models whose UNet is fixed at 77 tokens). Read when the
+        // backend starts, so a change applies the next time a model loads.
+        const val LONG_PROMPT_PREF = "long_prompt_npu"
+
         private const val RUNTIME_VERSION = "qnn_2_51_0_260929"
         private const val RUNTIME_VERSION_FILE = ".runtime_version"
         private const val NOTIFICATION_ID = 2
@@ -531,6 +538,9 @@ class BackendService : Service() {
                     return false
                 }
                 command += listOf("--lib_dir", ditEngineDir.absolutePath)
+                if (DitEngine.usesConvRotWeights() && File(modelsDir, DitEngine.CONVROT_DIT).isFile) {
+                    command += "--dit_convrot"
+                }
                 // The DiT engine lives in nativeLibraryDir, while the shared
                 // /upscale endpoint needs the extracted QNN runtime. Keep the
                 // two paths explicit so generation and upscaling can coexist
@@ -591,8 +601,20 @@ class BackendService : Service() {
                     command += "--anima_seq_dit"
                 }
             }
+            // Long prompts on a 77-token NPU UNet: one pass per 77-token chunk.
+            // SDXL packages with their own 154/231 patches ignore the flag.
+            if ((backendType == "sd15npu" || backendType == "sdxl") &&
+                preferences.getBoolean(LONG_PROMPT_PREF, false)
+            ) {
+                command += "--long_prompt"
+            }
             if (listenOnAll) {
                 command += "--listen_all"
+            }
+            // With log capture on, let QNN explain failures (e.g. which FastRPC
+            // call a device creation died in), not just report them.
+            if (preferences.getBoolean("enable_log_capture", false)) {
+                command += listOf("--log_level", "verbose")
             }
             val env = mutableMapOf<String, String>()
 
@@ -627,27 +649,29 @@ class BackendService : Service() {
             }
             val systemLibPathsStr = systemLibPaths.joinToString(":")
             env["LD_LIBRARY_PATH"] = systemLibPathsStr
-            env["DSP_LIBRARY_PATH"] = runtimeDir.absolutePath
-            if (ditEngineDir != null) {
-                // ggml-hexagon asks FastRPC for its skel by bare name, so both
-                // the runtime directory holding the skels and the platform
-                // defaults have to be on the DSP search path; dropping the
-                // defaults would leave the skel unable to resolve the libraries
-                // it links against.
-                val dspPath = listOf(
-                    runtimeDir.absolutePath,
-                    "/vendor/lib/rfsa/adsp",
-                    "/vendor/dsp/cdsp",
-                    "/dsp",
-                ).joinToString(";")
-                env["ADSP_LIBRARY_PATH"] = dspPath
-                env["DSP_LIBRARY_PATH"] = dspPath
-                // The engine detects the HTP version over FastRPC itself, so
-                // GGML_HEXAGON_ARCH stays unset: pinning it here would have to
-                // be revisited for every new part, and an override that
-                // disagrees with the hardware loads the wrong skel.
-                Log.i(TAG, "DiT engine: ADSP_LIBRARY_PATH=$dspPath")
-            }
+            // FastRPC looks up the HTP skels (QNN's libQnnHtpV*Skel.so and the
+            // DiT engine's ggml-htp skels) on the DSP search path. List the
+            // runtime directory first and keep the platform defaults after
+            // it: the skels link against DSP-side system libraries that live
+            // there. This is the layout Qualcomm documents for QNN on Android;
+            // with only the runtime directory listed, QNN device creation
+            // failed on a Snapdragon 8 Elite Gen 6 phone. Both variable names
+            // are set because FastRPC versions differ in which one they read.
+            val dspPath = listOf(
+                runtimeDir.absolutePath,
+                "/vendor/lib/rfsa/adsp",
+                "/vendor/dsp/cdsp",
+                "/system/lib/rfsa/adsp",
+                "/system/vendor/lib/rfsa/adsp",
+                "/dsp",
+            ).joinToString(";")
+            env["ADSP_LIBRARY_PATH"] = dspPath
+            env["DSP_LIBRARY_PATH"] = dspPath
+            // The DiT engine detects the HTP version over FastRPC itself, so
+            // GGML_HEXAGON_ARCH stays unset: pinning it here would have to be
+            // revisited for every new part, and an override that disagrees
+            // with the hardware loads the wrong skel.
+            Log.i(TAG, "ADSP_LIBRARY_PATH=$dspPath")
 
             Log.d(TAG, "COMMAND: ${command.joinToString(" ")}")
             Log.d(TAG, "DIR: $runtimeDir")
@@ -680,6 +704,7 @@ class BackendService : Service() {
                     var line: String?
                     while (reader.readLine().also { line = it } != null) {
                         Log.i(TAG, "Backend: $line")
+                        line?.let { LogCapture.appendBackendLine(it) }
                     }
                 }
                 proc.waitFor()

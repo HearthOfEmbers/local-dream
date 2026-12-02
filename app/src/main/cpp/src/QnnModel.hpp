@@ -118,6 +118,26 @@ class QnnModel : public QnnSampleApp {
     }
   }
 
+  // Hides QnnSampleApp::createDevice only to keep the QNN status code, so a
+  // failed init can say why (e.g. 14001 when the SM8975 NPU scheduler turns
+  // the backend away; that one is fixed by targetSdk 37 plus the
+  // android.hardware.npu feature in the manifest).
+  Qnn_ErrorHandle_t lastDeviceCreateStatus = QNN_SUCCESS;
+
+  StatusCode createDevice() {
+    auto &qi = m_qnnFunctionPointers.qnnInterface;
+    if (nullptr == qi.deviceCreate) return StatusCode::SUCCESS;
+    auto status = qi.deviceCreate(m_logHandle, nullptr, &m_deviceHandle);
+    lastDeviceCreateStatus = status;
+    if (QNN_SUCCESS != status && QNN_DEVICE_ERROR_UNSUPPORTED_FEATURE != status) {
+      QNN_ERROR("Failed to create device: error %" PRIu64,
+                static_cast<uint64_t>(status));
+      fflush(stdout);
+      return StatusCode::FAILURE;
+    }
+    return StatusCode::SUCCESS;
+  }
+
   StatusCode enablePerformaceMode() {
     uint32_t powerConfigId;
     uint32_t deviceId = 0;
