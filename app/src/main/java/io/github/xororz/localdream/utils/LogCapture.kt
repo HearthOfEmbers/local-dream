@@ -24,6 +24,19 @@ object LogCapture {
 
     val lastCapturedLogs = mutableStateOf<String?>(null)
 
+    // The backend's own stdout/stderr, kept here as well as in logcat: on some
+    // phones the app can't read logcat at all and the capture came back empty,
+    // which hid the QNN error lines that explain a failed model load.
+    private const val MAX_BACKEND_LINES = 2000
+    private val backendLines = ArrayDeque<String>()
+
+    fun appendBackendLine(line: String) {
+        synchronized(lock) {
+            backendLines.addLast(line)
+            while (backendLines.size > MAX_BACKEND_LINES) backendLines.removeFirst()
+        }
+    }
+
     fun start() {
         synchronized(lock) {
             stopInternalLocked()
@@ -72,7 +85,16 @@ object LogCapture {
         val captured: String
         synchronized(lock) {
             stopInternalLocked()
-            captured = buffer.toString()
+            captured = if (backendLines.isEmpty() || buffer.contains("Backend: ")) {
+                buffer.toString()
+            } else {
+                buildString {
+                    append(buffer)
+                    if (isNotEmpty()) append('\n')
+                    append("--- backend output ---\n")
+                    backendLines.forEach { append(it).append('\n') }
+                }
+            }
         }
         lastCapturedLogs.value = captured
         Log.i(TAG, "log capture stopped, ${captured.length} chars")

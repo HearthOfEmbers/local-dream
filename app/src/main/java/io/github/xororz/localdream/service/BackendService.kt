@@ -11,6 +11,7 @@ import io.github.xororz.localdream.data.DitEngine
 import io.github.xororz.localdream.data.DitResolution
 import io.github.xororz.localdream.data.Model
 import io.github.xororz.localdream.data.ModelStorage
+import io.github.xororz.localdream.utils.LogCapture
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -610,6 +611,11 @@ class BackendService : Service() {
             if (listenOnAll) {
                 command += "--listen_all"
             }
+            // With log capture on, let QNN explain failures (e.g. which FastRPC
+            // call a device creation died in), not just report them.
+            if (preferences.getBoolean("enable_log_capture", false)) {
+                command += listOf("--log_level", "verbose")
+            }
             val env = mutableMapOf<String, String>()
 
             val systemLibPaths = mutableListOf(
@@ -698,6 +704,7 @@ class BackendService : Service() {
                     var line: String?
                     while (reader.readLine().also { line = it } != null) {
                         Log.i(TAG, "Backend: $line")
+                        line?.let { LogCapture.appendBackendLine(it) }
                     }
                 }
                 proc.waitFor()
