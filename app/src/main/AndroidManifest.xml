@@ -19,9 +19,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Snapdragon 8 Elite Gen 6 (HTP v85) QNN stubs check for this before
-         letting an app's process use the NPU. Not required, so the app still
-         installs on CPU-only and older Snapdragon phones. -->
+    <!-- Snapdragon 8 Elite Gen 6 (SM8975, HTP v85) runs NPU jobs through a
+         scheduler that turned the backend away ("remote work start failed
+         with error: 3") until the app declared this and targeted SDK 37.
+         Not required, so installs on CPU-only and older phones are unchanged. -->
     <uses-feature
         android:name="android.hardware.npu"
         android:required="false" />
