@@ -72,6 +72,20 @@ inline std::unique_ptr<QnnModel> createModel(const std::string &modelPath,
   return app;
 }
 
+// Stage at which the most recent initializeApp() failed ("Create From
+// Binary", "Backend Init", ...), so callers can put it in the error the app
+// shows instead of a bare "Failed init". Empty after a successful init.
+inline std::string &lastInitFailure() {
+  static std::string stage;
+  return stage;
+}
+
+// " (<stage> failure)" for the most recent failed init, or "" if none.
+inline std::string initFailureDetail() {
+  const std::string &stage = lastInitFailure();
+  return stage.empty() ? std::string() : " (" + stage + " failure)";
+}
+
 // Runs the full QnnModel bring-up sequence. When `buffer` is non-null the
 // context is created from that in-memory binary instead of the model file.
 inline int initializeApp(const std::string &modelName,
@@ -79,7 +93,16 @@ inline int initializeApp(const std::string &modelName,
                          const uint8_t *buffer = nullptr,
                          uint64_t bufferSize = 0) {
   using qnn::tools::sample_app::StatusCode;
-  if (!app) return EXIT_FAILURE;
+  lastInitFailure().clear();
+  if (!app) {
+    lastInitFailure() = "Model Create";
+    return EXIT_FAILURE;
+  }
+  auto failInit = [](std::unique_ptr<QnnModel> &model, const std::string &name,
+                     const char *stage) {
+    lastInitFailure() = stage;
+    return model->reportError(name + " " + stage + " failure");
+  };
 
   if (buffer && bufferSize > 0) {
     QNN_INFO("Initializing QNN App from Buffer: %s (size: %llu bytes)",
@@ -89,29 +112,29 @@ inline int initializeApp(const std::string &modelName,
   }
 
   if (StatusCode::SUCCESS != app->initialize())
-    return app->reportError(modelName + " Init failure");
+    return failInit(app, modelName, "Init");
   if (StatusCode::SUCCESS != app->initializeBackend())
-    return app->reportError(modelName + " Backend Init failure");
+    return failInit(app, modelName, "Backend Init");
   auto devPropStat = app->isDevicePropertySupported();
   if (StatusCode::FAILURE != devPropStat) {
     if (StatusCode::SUCCESS != app->createDevice())
-      return app->reportError(modelName + " Device Creation failure");
+      return failInit(app, modelName, "Device Creation");
   }
   if (StatusCode::SUCCESS != app->initializeProfiling())
-    return app->reportError(modelName + " Profiling Init failure");
+    return failInit(app, modelName, "Profiling Init");
   if (StatusCode::SUCCESS != app->registerOpPackages())
-    return app->reportError(modelName + " Register Op Packages failure");
+    return failInit(app, modelName, "Register Op Packages");
 
   if (buffer && bufferSize > 0) {
     if (StatusCode::SUCCESS != app->createFromBuffer(buffer, bufferSize))
-      return app->reportError(modelName + " Create From Buffer failure");
+      return failInit(app, modelName, "Create From Buffer");
   } else {
     if (StatusCode::SUCCESS != app->createFromBinary())
-      return app->reportError(modelName + " Create From Binary failure");
+      return failInit(app, modelName, "Create From Binary");
   }
 
   if (StatusCode::SUCCESS != app->enablePerformaceMode())
-    return app->reportError(modelName + " Enable Performance Mode failure");
+    return failInit(app, modelName, "Enable Performance Mode");
 
   if (buffer && bufferSize > 0) {
     QNN_INFO("QNN App Initialized from Buffer: %s", modelName.c_str());
@@ -128,7 +151,8 @@ inline std::unique_ptr<QnnModel> createAndInitModel(
   auto app = createModel(modelPath, modelName);
   if (!app) throw std::runtime_error("Failed create QNN model: " + modelName);
   if (initializeApp(modelName, app) != EXIT_SUCCESS)
-    throw std::runtime_error("Failed init QNN model: " + modelName);
+    throw std::runtime_error("Failed init QNN model: " + modelName +
+                             initFailureDetail());
   return app;
 }
 

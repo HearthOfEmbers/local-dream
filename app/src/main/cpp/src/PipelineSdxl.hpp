@@ -212,7 +212,10 @@ class PipelineSdxl : public PipelineQnn {
     }
     if (qnn_runtime::initializeApp("UNET", unet, patched ? patched->buffer.get() : nullptr,
                                     patched ? patched->size : 0) != EXIT_SUCCESS)
-      throw std::runtime_error("Failed init QNN UNET");
+      throw std::runtime_error(
+          std::string("Failed init QNN UNET") +
+          (patched ? " with " + std::to_string(tokens) + "-token patch" : std::string()) +
+          qnn_runtime::initFailureDetail());
     unet_ = std::move(unet);
     unet_tokens_ = tokens;
     QNN_INFO("[lowram] SDXL UNET loaded");
@@ -327,7 +330,8 @@ class PipelineSdxl : public PipelineQnn {
     if (!lowram_ && unet_)
       model->setSpillFillGroup(spillFillGroupBytes(), unet_->getContextHandle());
     if (qnn_runtime::initializeApp(name, model) != EXIT_SUCCESS)
-      throw std::runtime_error("Failed init QNN model: " + name);
+      throw std::runtime_error("Failed init QNN model: " + name +
+                               qnn_runtime::initFailureDetail());
     return model;
   }
 
