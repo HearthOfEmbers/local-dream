@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -816,6 +817,9 @@ static void registerTokenizeEndpoint(httplib::Server &svr,
 }
 
 int main(int argc, char **argv) {
+  // stdout is a pipe to the app, so it would be fully buffered and the last
+  // lines before a crash (often the ones that explain it) would be lost.
+  setvbuf(stdout, nullptr, _IOLBF, 0);
   if (!qnn::log::initializeLogging()) {
     std::cerr << "ERROR: Init logging failed!\n";
     return EXIT_FAILURE;

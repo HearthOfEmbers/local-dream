@@ -5,6 +5,7 @@
 #include <HTP/QnnHtpDevice.h>
 #include <dlfcn.h>
 #include <inttypes.h>
+#include <unistd.h>
 
 #include <Config.hpp>
 #include <QnnSampleApp.hpp>
@@ -116,6 +117,48 @@ class QnnModel : public QnnSampleApp {
       dlclose(m_modelHandle);
       m_modelHandle = nullptr;
     }
+  }
+
+  // Hides QnnSampleApp::createDevice, which passes no device config. On
+  // Snapdragon 8 Elite Gen 6 parts (SM8975, HTP v85) the 2.51 HTP stub runs
+  // an "NPU Manager" check that looks up the calling app's manifest through
+  // JNI; the backend is a plain executable with no JVM, and device creation
+  // died there. Pass the app's UID (the backend runs under it) so the stub
+  // can schedule by UID instead, and fall back to the old no-config call for
+  // runtimes that don't know the option.
+  Qnn_ErrorHandle_t lastDeviceCreateStatus = QNN_SUCCESS;
+
+  StatusCode createDevice() {
+    auto &qi = m_qnnFunctionPointers.qnnInterface;
+    if (nullptr == qi.deviceCreate) return StatusCode::SUCCESS;
+
+    QnnHtpDevice_CustomConfig_t uidConfig;
+    memset(&uidConfig, 0, sizeof(uidConfig));
+    uidConfig.option = QNN_HTP_DEVICE_CONFIG_OPTION_APP_UID;
+    uidConfig.appUid = static_cast<uint32_t>(getuid());
+    QnnDevice_Config_t deviceConfig = QNN_DEVICE_CONFIG_INIT;
+    deviceConfig.option = QNN_DEVICE_CONFIG_OPTION_CUSTOM;
+    deviceConfig.customConfig = &uidConfig;
+    const QnnDevice_Config_t *configs[] = {&deviceConfig, nullptr};
+
+    QNN_INFO("QnnDevice_create with APP_UID %u", uidConfig.appUid);
+    fflush(stdout);
+    auto status = qi.deviceCreate(m_logHandle, configs, &m_deviceHandle);
+    if (QNN_SUCCESS != status && QNN_DEVICE_ERROR_UNSUPPORTED_FEATURE != status) {
+      QNN_WARN("QnnDevice_create with APP_UID failed (%" PRIu64
+               "), retrying without config",
+               static_cast<uint64_t>(status));
+      fflush(stdout);
+      status = qi.deviceCreate(m_logHandle, nullptr, &m_deviceHandle);
+    }
+    lastDeviceCreateStatus = status;
+    if (QNN_SUCCESS != status && QNN_DEVICE_ERROR_UNSUPPORTED_FEATURE != status) {
+      QNN_ERROR("Failed to create device: error %" PRIu64,
+                static_cast<uint64_t>(status));
+      fflush(stdout);
+      return StatusCode::FAILURE;
+    }
+    return StatusCode::SUCCESS;
   }
 
   StatusCode enablePerformaceMode() {

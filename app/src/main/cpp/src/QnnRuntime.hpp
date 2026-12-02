@@ -117,8 +117,12 @@ inline int initializeApp(const std::string &modelName,
     return failInit(app, modelName, "Backend Init");
   auto devPropStat = app->isDevicePropertySupported();
   if (StatusCode::FAILURE != devPropStat) {
-    if (StatusCode::SUCCESS != app->createDevice())
-      return failInit(app, modelName, "Device Creation");
+    if (StatusCode::SUCCESS != app->createDevice()) {
+      failInit(app, modelName, "Device Creation");
+      lastInitFailure() = "Device Creation, QNN error " +
+                          std::to_string(app->lastDeviceCreateStatus);
+      return EXIT_FAILURE;
+    }
   }
   if (StatusCode::SUCCESS != app->initializeProfiling())
     return failInit(app, modelName, "Profiling Init");

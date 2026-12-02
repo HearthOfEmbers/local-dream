@@ -19,6 +19,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- Snapdragon 8 Elite Gen 6 (HTP v85) QNN stubs check for this before
+         letting an app's process use the NPU. Not required, so the app still
+         installs on CPU-only and older Snapdragon phones. -->
+    <uses-feature
+        android:name="android.hardware.npu"
+        android:required="false" />
+
     <application
         android:name=".LocalDreamApplication"
         android:allowBackup="true"
