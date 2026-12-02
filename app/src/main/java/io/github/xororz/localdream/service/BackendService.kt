@@ -643,27 +643,29 @@ class BackendService : Service() {
             }
             val systemLibPathsStr = systemLibPaths.joinToString(":")
             env["LD_LIBRARY_PATH"] = systemLibPathsStr
-            env["DSP_LIBRARY_PATH"] = runtimeDir.absolutePath
-            if (ditEngineDir != null) {
-                // ggml-hexagon asks FastRPC for its skel by bare name, so both
-                // the runtime directory holding the skels and the platform
-                // defaults have to be on the DSP search path; dropping the
-                // defaults would leave the skel unable to resolve the libraries
-                // it links against.
-                val dspPath = listOf(
-                    runtimeDir.absolutePath,
-                    "/vendor/lib/rfsa/adsp",
-                    "/vendor/dsp/cdsp",
-                    "/dsp",
-                ).joinToString(";")
-                env["ADSP_LIBRARY_PATH"] = dspPath
-                env["DSP_LIBRARY_PATH"] = dspPath
-                // The engine detects the HTP version over FastRPC itself, so
-                // GGML_HEXAGON_ARCH stays unset: pinning it here would have to
-                // be revisited for every new part, and an override that
-                // disagrees with the hardware loads the wrong skel.
-                Log.i(TAG, "DiT engine: ADSP_LIBRARY_PATH=$dspPath")
-            }
+            // FastRPC looks up the HTP skels (QNN's libQnnHtpV*Skel.so and the
+            // DiT engine's ggml-htp skels) on the DSP search path. List the
+            // runtime directory first and keep the platform defaults after
+            // it: the skels link against DSP-side system libraries that live
+            // there. This is the layout Qualcomm documents for QNN on Android;
+            // with only the runtime directory listed, QNN device creation
+            // failed on a Snapdragon 8 Elite Gen 6 phone. Both variable names
+            // are set because FastRPC versions differ in which one they read.
+            val dspPath = listOf(
+                runtimeDir.absolutePath,
+                "/vendor/lib/rfsa/adsp",
+                "/vendor/dsp/cdsp",
+                "/system/lib/rfsa/adsp",
+                "/system/vendor/lib/rfsa/adsp",
+                "/dsp",
+            ).joinToString(";")
+            env["ADSP_LIBRARY_PATH"] = dspPath
+            env["DSP_LIBRARY_PATH"] = dspPath
+            // The DiT engine detects the HTP version over FastRPC itself, so
+            // GGML_HEXAGON_ARCH stays unset: pinning it here would have to be
+            // revisited for every new part, and an override that disagrees
+            // with the hardware loads the wrong skel.
+            Log.i(TAG, "ADSP_LIBRARY_PATH=$dspPath")
 
             Log.d(TAG, "COMMAND: ${command.joinToString(" ")}")
             Log.d(TAG, "DIR: $runtimeDir")
